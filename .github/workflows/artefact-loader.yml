@@ -1,0 +1,169 @@
+name: cp-serviceagents-artefact-loader
+
+on:
+  workflow_dispatch:
+    #push:
+    #branches:
+     # - main
+    inputs:
+      environment:
+        type: choice
+        description: 'Target environment'
+        required: true
+        options:
+          - dev
+          - uat
+          - prd
+
+jobs:
+  build:
+    name: Build artefact-loader — ${{ github.event.inputs.environment }}        
+    runs-on: 
+          group: uniper-managed-weu-linux-runner-group
+    timeout-minutes: 15
+
+    permissions:
+      contents: read 
+
+    defaults:
+      run:
+        working-directory: ./artefact_loader
+
+    environment:
+      name: ${{ github.event.inputs.environment }}
+
+    steps:
+      - uses: actions/checkout@v4    
+
+      - name: Set Node.js 24.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+
+      - name: Setup Python version
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+          
+      - name: Install dependencies
+        run: |          
+          python -m pip install --upgrade pip
+          pip install --requirement requirements.txt --target ./.python_packages/lib/site-packages 
+          pip install pytest pytest-asyncio --target ./.python_packages/lib/site-packages
+
+      - name: Run tests with pytest
+        run: |
+          PYTHONPATH=./.python_packages/lib/site-packages python -m pytest tests_loader/ -v --tb=short --junitxml=test-results.xml
+        env:
+          IS_DEVELOPMENT: true
+          AZURE_SQL_CONNECTIONSTRING: ${{ secrets.AZURE_SQL_CONNECTIONSTRING }}
+          AZURE_STORAGE_CONNECTIONSTRING: ${{ secrets.AZURE_STORAGE_CONNECTIONSTRING }}
+          AZURE_STORAGE_ACCOUNT_NAME: ${{ secrets.AZURE_STORAGE_ACCOUNT_NAME }}
+          AZURE_STORAGE_CONTAINER_NAME: ${{ secrets.AZURE_STORAGE_CONTAINER_NAME }}
+          AZURE_STORAGE_ARTEFACT_LOAD_QUEUE_NAME: ${{ secrets.AZURE_STORAGE_ARTEFACT_LOAD_QUEUE_NAME }}
+          AZURE_AI_SEARCH_NAME: ${{ secrets.AZURE_AI_SEARCH_NAME }}
+          AZURE_AI_SEARCH_KEY: ${{ secrets.AZURE_AI_SEARCH_KEY }}
+          AZURE_AI_SEARCH_INDEX: ${{ secrets.AZURE_AI_SEARCH_INDEX }}
+          CHUNK_SIZE: ${{ secrets.CHUNK_SIZE || '1000' }}
+          CHUNK_OVERLAP: ${{ secrets.CHUNK_OVERLAP || '200' }}
+          AZURE_OPENAI_ENDPOINT: ${{ secrets.AZURE_OPENAI_ENDPOINT }}
+          AZURE_OPENAI_KEY: ${{ secrets.AZURE_OPENAI_KEY }}
+          AZURE_OPENAI_EMBEDDING_MODEL: ${{ secrets.AZURE_OPENAI_EMBEDDING_MODEL }}
+          AZURE_OPENAI_EMBEDDING_API_VERSION: ${{ secrets.AZURE_OPENAI_EMBEDDING_API_VERSION }}
+          AZURE_OPENAI_CHAT_MODEL: ${{ secrets.AZURE_OPENAI_CHAT_MODEL }}
+          AZURE_OPENAI_CHAT_API_VERSION: ${{ secrets.AZURE_OPENAI_CHAT_API_VERSION }}
+          API_URL: ${{ secrets.API_URL }}
+          AZURE_SPEECH_KEY: ${{ secrets.AZURE_SPEECH_KEY }}
+          AZURE_SPEECH_REGION: ${{ secrets.AZURE_SPEECH_REGION }}
+          DEFAULT_FILE_TYPES: ".txt,.md,.docx,.pptx,.pdf"
+          IMAGE_FILE_TYPES: ".png"
+          VIDEO_FILE_TYPES: ".mp4"
+            
+      - name: Zip artifact for deployment
+        run: zip -r release.zip .
+
+      - name: Upload artifact for deployment jobs
+        uses: actions/upload-artifact@v4
+        with:
+          name: loader-app
+          path: ${{ github.workspace }}/artefact_loader/release.zip
+          retention-days: 90
+
+  ServiceNowDevOpsChange:
+    needs: build
+    runs-on: ubuntu-latest
+    name: ServiceNow DevOps Change
+    if: ${{ github.event.inputs.environment == 'prd' }}
+    steps:
+      - name: ServiceNow Change
+        uses: ServiceNow/servicenow-devops-change@v6.1.0
+        id: create
+        with:
+          devops-integration-token: ${{ secrets.SN_DEVOPS_INTEGRATION_TOKEN }}
+          instance-url: ${{ secrets.SN_INSTANCE_URL }}
+          tool-id: ${{ secrets.SN_ORCHESTRATION_TOOL_ID }}
+          context-github: ${{ toJSON(github) }}
+          job-name: ServiceNow DevOps Change
+          change-request: '{"attributes": {"requested_by":"3948666ae7012300dd926217c2f6a967","short_description" : "Repository name: ${{ github.ACTION_REPOSITORY }}, Pipeline branch: ${{ github.ref_name }}, Build no: ?, Build ID: ?","u_additional_information" : "TEST","u_uniper_impact": "1","urgency":"3", "description": "Version comment: ${{ github.event.head_commit.message }}, \nCommiting person name: ${{github.actor}},\nCommiting person email: ${{ github.event.pusher.email }}, \nCommiting person ID ${{ github.actor_id}}" }}'
+          interval: '100'
+          timeout: '3600'
+          changeCreationTimeOut: '3600'
+          abortOnChangeCreationFailure: true
+          abortOnChangeStepTimeout: true
+
+      - name: Output of Change Creation
+        run: echo "change-request-number = ${{ steps.create.outputs.change-request-number }}" >> $GITHUB_OUTPUT
+
+  deploy:
+    name: Deploy artefact-loader — ${{ github.event.inputs.environment }}        
+    runs-on: 
+          group: uniper-managed-weu-linux-runner-group
+    timeout-minutes: 15
+    needs: [build, ServiceNowDevOpsChange]
+    if: always()
+    environment:
+      name: ${{ github.event.inputs.environment }}
+    permissions:
+      id-token: write 
+      contents: read 
+
+    steps:
+      - name: Download artifact from build job
+        uses: actions/download-artifact@v4
+        with:
+          name: loader-app
+
+      - name: Unzip artifact for deployment
+        run: unzip release.zip
+      
+      - name: Login to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Stop Azure Function App
+        run: |
+          az functionapp stop \
+            --name ${{ secrets.FUNCAPP2_NAME }} \
+            --resource-group ${{ secrets.RESOURCE_GROUP }} \
+
+      - name: 'Deploy to Azure Functions'
+        uses: Azure/functions-action@v1
+        id: deploy-to-function
+        with:
+          app-name: ${{ secrets.FUNCAPP2_NAME }} 
+          slot-name: 'Production'
+          package: '.'
+          scm-do-build-during-deployment: false
+          enable-oryx-build: false
+          remote-build: false
+
+      - name: Start Azure Function App
+        run: |
+          az functionapp start \
+            --name ${{ secrets.FUNCAPP2_NAME }} \
+            --resource-group ${{ secrets.RESOURCE_GROUP }} \
+
+   

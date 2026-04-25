@@ -1,0 +1,137 @@
+name: cp-serviceagents-utility-copy-index
+
+on:
+  workflow_dispatch:
+    inputs:
+      sourceenvironment:
+        type: choice
+        description: 'Source environment'
+        required: true
+        default: uat
+        options:          
+          - uat
+
+      environment:
+        type: choice
+        description: 'Target environment'
+        required: true
+        options:
+          - dev        
+          - prd
+
+      indexname:
+        type: choice
+        description: 'Index name'
+        required: true
+        options:
+          - serviceagents-confluence
+          - serviceagents-docsavage
+          - serviceagents-servicenow
+          - serviceagents-sharepoint
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set Node.js 24.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+
+  ServiceNowDevOpsChange:
+    needs: build
+    runs-on: ubuntu-latest
+    name: ServiceNow DevOps Change
+    if: ${{ github.event.inputs.environment == 'prd' }}
+    steps:
+      - name: ServiceNow Change
+        uses: ServiceNow/servicenow-devops-change@v6.1.0
+        id: create
+        with:
+          devops-integration-token: ${{ secrets.SN_DEVOPS_INTEGRATION_TOKEN }}
+          instance-url: ${{ secrets.SN_INSTANCE_URL }}
+          tool-id: ${{ secrets.SN_ORCHESTRATION_TOOL_ID }}
+          context-github: ${{ toJSON(github) }}
+          job-name: ServiceNow DevOps Change
+          change-request: '{"attributes": {"requested_by":"3948666ae7012300dd926217c2f6a967","short_description" : "Repository name: ${{ github.ACTION_REPOSITORY }}, Pipeline branch: ${{ github.ref_name }}, Build no: ?, Build ID: ?","u_additional_information" : "TEST","u_uniper_impact": "1","urgency":"3", "description": "Version comment: ${{ github.event.head_commit.message }}, \nCommiting person name: ${{github.actor}},\nCommiting person email: ${{ github.event.pusher.email }}, \nCommiting person ID ${{ github.actor_id}}" }}'
+          interval: '100'
+          timeout: '3600'
+          changeCreationTimeOut: '3600'
+          abortOnChangeCreationFailure: true
+          abortOnChangeStepTimeout: true
+
+      - name: Output of Change Creation
+        run: echo "change-request-number = ${{ steps.create.outputs.change-request-number }}" >> $GITHUB_OUTPUT
+
+
+  deploy:
+    needs: [build, ServiceNowDevOpsChange]
+    if: always()
+    name: Index maintenance — ${{ github.event.inputs.environment }}           
+    runs-on: 
+          group: uniper-managed-weu-linux-runner-group
+
+    permissions:
+      contents: read 
+      id-token: write
+
+    defaults:
+      run:
+        working-directory: ./utility/index-maintenance
+
+    environment:
+      name: ${{ github.event.inputs.environment }}
+
+    steps:
+      - uses: actions/checkout@v4    
+
+      - name: Check Azure CLI version
+        run: az --version
+
+      - name: Setup Python version
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12.10'
+      
+      - name: Create virtual environment
+        run: |
+          python -m venv venv
+          source venv/bin/activate
+          pip install --upgrade pip
+          pip install --requirement requirements.txt
+
+      - name: Login to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Retrieve target ai search index key
+        run: |
+          TARGET_AZURE_SEARCH_API_KEY=$(az keyvault secret show --name "ai-search-key" --vault-name "kv-weu-${{ github.event.inputs.environment }}-svcagent-01" --query value -o tsv)
+          echo "::add-mask::$TARGET_AZURE_SEARCH_API_KEY"
+          echo "TARGET_AZURE_SEARCH_API_KEY=$TARGET_AZURE_SEARCH_API_KEY" >> $GITHUB_ENV
+
+      - name: Retrieve source ai search index key
+        run: |
+          SOURCE_AZURE_SEARCH_API_KEY=$(az keyvault secret show --name "ai-search-key" --vault-name "kv-weu-${{ github.event.inputs.sourceenvironment }}-svcagent-01" --subscription "8782aa0b-08d6-4e7e-b10c-670cdbeebbbe" --query value -o tsv)
+          echo "::add-mask::$SOURCE_AZURE_SEARCH_API_KEY"
+          echo "SOURCE_AZURE_SEARCH_API_KEY=$SOURCE_AZURE_SEARCH_API_KEY" >> $GITHUB_ENV
+
+      - name: Run index copy script
+        run: |
+          source venv/bin/activate
+          python index_copy.py
+        env:
+          SOURCE_AI_SEARCH_NAME: "srch-weu-${{ github.event.inputs.sourceenvironment }}-svcagent-01"
+          SOURCE_AI_SEARCH_INDEX_NAME: ${{ github.event.inputs.indexname }}
+          TARGET_AI_SEARCH_NAME: "srch-weu-${{ github.event.inputs.environment }}-svcagent-01"
+          TARGET_AI_SEARCH_INDEX_NAME: ${{ github.event.inputs.indexname }}
+          TARGET_AZURE_SEARCH_API_KEY: ${{ env.TARGET_AZURE_SEARCH_API_KEY }}
+          SOURCE_AZURE_SEARCH_API_KEY: ${{ env.SOURCE_AZURE_SEARCH_API_KEY }}
+          TARGET_ENVIRONMENT: ${{ github.event.inputs.environment }}

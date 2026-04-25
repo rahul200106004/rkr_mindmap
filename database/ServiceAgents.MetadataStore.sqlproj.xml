@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build">
+  <Sdk Name="Microsoft.Build.Sql" Version="1.0.0" />
+  <PropertyGroup>
+    <Name>ServiceAgents.MetadataStore</Name>
+    <ProjectGuid>{BBFD2E1B-D0B2-4B62-9020-26AE8B6CCBD0}</ProjectGuid>
+    <DSP>Microsoft.Data.Tools.Schema.Sql.SqlAzureV12DatabaseSchemaProvider</DSP>
+    <ModelCollation>1033, CI</ModelCollation>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include=".vscode\tasks.json" />
+  </ItemGroup>
+  <ItemGroup>
+    <Folder Include="Tables" />
+  </ItemGroup>
+  <ItemGroup>
+    <SqlCmdVariable Include="DeveloperGroup">
+      <Value>$(SqlCmdVar__1)</Value>
+      <DefaultValue>AZ-ESLZ-CORP-DEV-F_OI3-CloudPlatServiceAgents-01-CONTRIBUTOR</DefaultValue>
+    </SqlCmdVariable>
+    <SqlCmdVariable Include="Environment">
+      <Value>$(SqlCmdVar__2)</Value>
+      <DefaultValue>dev</DefaultValue>
+    </SqlCmdVariable>
+  </ItemGroup>
+  <ItemGroup>
+    <PostDeploy Include="Script.PostDeployment.sql" />
+  </ItemGroup>
+  <Target Name="BeforeBuild">
+    <Delete Files="$(BaseIntermediateOutputPath)\project.assets.json" />
+  </Target>
+</Project>

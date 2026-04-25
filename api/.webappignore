@@ -1,0 +1,12 @@
+.webappignore
+.vscode
+.venv
+__pycache__
+/ai/__pycache__
+/common/__pycache__
+/health/__pycache__
+/metadata/__pycache__
+/search/__pycache__
+/utilities/__pycache__
+readme.md
+README.md

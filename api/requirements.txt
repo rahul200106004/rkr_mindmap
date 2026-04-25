@@ -1,0 +1,20 @@
+uvicorn==0.34.3
+gunicorn==23.0.0
+pydantic==2.11.7
+azure-identity==1.23.0
+starlette==0.49.1
+fastapi==0.135.1
+pyodbc==5.2.0
+python-dotenv==1.1.0
+aiohttp==3.13.3
+python-multipart==0.0.22
+openai==2.24.0
+httpx==0.28.1
+semantic-kernel==1.40.0
+azure-search-documents==11.6.0b12
+fastapi-azure-auth==5.2.0
+# Testing dependencies
+pytest==7.4.3
+pytest-asyncio==0.21.1
+pytest-mock==3.12.0
+pytest-cov==4.1.0

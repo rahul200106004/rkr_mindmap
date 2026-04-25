@@ -1,0 +1,93 @@
+name: cp-serviceagents-database
+
+on:
+  workflow_dispatch:
+    #push:
+    #branches:
+     # - main
+    inputs:
+      environment:
+        type: choice
+        description: 'Target environment'
+        required: true
+        options:
+          - dev
+          - uat
+          - prd
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set Node.js 24.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+
+  ServiceNowDevOpsChange:
+    needs: build
+    runs-on: ubuntu-latest
+    name: ServiceNow DevOps Change
+    if: ${{ github.event.inputs.environment == 'prd' }}
+    steps:
+      - name: ServiceNow Change
+        uses: ServiceNow/servicenow-devops-change@v6.1.0
+        id: create
+        with:
+          devops-integration-token: ${{ secrets.SN_DEVOPS_INTEGRATION_TOKEN }}
+          instance-url: ${{ secrets.SN_INSTANCE_URL }}
+          tool-id: ${{ secrets.SN_ORCHESTRATION_TOOL_ID }}
+          context-github: ${{ toJSON(github) }}
+          job-name: ServiceNow DevOps Change
+          change-request: '{"attributes": {"requested_by":"3948666ae7012300dd926217c2f6a967","short_description" : "Repository name: ${{ github.ACTION_REPOSITORY }}, Pipeline branch: ${{ github.ref_name }}, Build no: ?, Build ID: ?","u_additional_information" : "TEST","u_uniper_impact": "1","urgency":"3", "description": "Version comment: ${{ github.event.head_commit.message }}, \nCommiting person name: ${{github.actor}},\nCommiting person email: ${{ github.event.pusher.email }}, \nCommiting person ID ${{ github.actor_id}}" }}'
+          interval: '100'
+          timeout: '3600'
+          changeCreationTimeOut: '3600'
+          abortOnChangeCreationFailure: true
+          abortOnChangeStepTimeout: true
+
+      - name: Output of Change Creation
+        run: echo "change-request-number = ${{ steps.create.outputs.change-request-number }}" >> $GITHUB_OUTPUT
+
+  db:
+    needs: [build, ServiceNowDevOpsChange]
+    if: always()
+    name: Build database — ${{ github.event.inputs.environment }}        
+    runs-on: 
+          group: uniper-managed-weu-windows-runner-group	
+    timeout-minutes: 15
+    permissions:
+      id-token: write
+      contents: read      
+    environment:
+      name: ${{ github.event.inputs.environment }}
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'  
+          
+      - name: Install Sql Package
+        run: dotnet tool install -g microsoft.sqlpackage
+        
+      - name: Login to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}    
+
+      - name: Build and Publish SQL Project
+        uses: azure/sql-action@v2.3        
+        with:
+          connection-string: 'Server=sql-weu-${{ github.event.inputs.environment }}-svcagent-01.database.windows.net;Initial Catalog=db-weu-${{ github.event.inputs.environment }}-svcagent-01;Authentication=Active Directory Default; Encrypt=True;TrustServerCertificate=False;Connection Timeout=30;'
+          path: 'database/ServiceAgents.MetadataStore.sqlproj'
+          action: 'publish'
+          build-arguments: '-c Release'
+          arguments: '/Variables:DeveloperGroup=${{ vars.DB_DEVELOPER_GROUP }} /Variables:Environment=${{ github.event.inputs.environment }}'

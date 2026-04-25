@@ -1,0 +1,47 @@
+import os, logging
+from dotenv import load_dotenv
+
+load_dotenv()
+
+
+def get_env_variable(var_name: str) -> str:
+    try:
+        return os.environ[var_name]
+    except KeyError:
+        logging.error(f"Environment variable {var_name} not set")
+
+
+IS_DEVELOPMENT = get_env_variable("IS_DEVELOPMENT")
+
+# Azure SQL
+AZURE_SQL_CONNECTIONSTRING = get_env_variable("AZURE_SQL_CONNECTIONSTRING")
+
+# Storage (Blob ad Queue)
+AZURE_STORAGE_CONNECTIONSTRING = get_env_variable("AZURE_STORAGE_CONNECTIONSTRING")
+AZURE_STORAGE_ACCOUNT_NAME = get_env_variable("AZURE_STORAGE_ACCOUNT_NAME")
+AZURE_STORAGE_CONTAINER_NAME = get_env_variable("AZURE_STORAGE_CONTAINER_NAME")
+AZURE_STORAGE_ARTEFACT_LOAD_QUEUE_NAME = get_env_variable("AZURE_STORAGE_ARTEFACT_LOAD_QUEUE_NAME")
+
+# ServiceNow Specific Configurations
+SERVICENOW_BASE_URL = get_env_variable("SERVICENOW_BASE_URL")
+SERVICENOW_SUBSCRIPTION_KEY = get_env_variable("SERVICENOW_SUBSCRIPTION_KEY")
+SERVICENOW_CONVERT_IMAGES = get_env_variable("SERVICENOW_CONVERT_IMAGES")
+SERVICENOW_ARTICLES_TO_INGEST = get_env_variable("SERVICENOW_ARTICLES_TO_INGEST")
+SERVICENOW_UI_BASE_URL = get_env_variable("SERVICENOW_UI_BASE_URL")
+SERVICENOW_INGEST_VIDEOS = get_env_variable("SERVICENOW_INGEST_VIDEOS")
+SERVICENOW_INGEST_ATTACHMENTS = get_env_variable("SERVICENOW_INGEST_ATTACHMENTS")
+
+
+SHAREPOINT_AZURE_TENANT_ID = get_env_variable("AZURE_TENANT_ID")
+SHAREPOINT_AZURE_CLIENT_ID = get_env_variable("SHAREPOINT_AZURE_CLIENT_ID")
+SHAREPOINT_AZURE_CLIENT_SECRET = get_env_variable("SHAREPOINT_AZURE_CLIENT_SECRET")
+
+# Confluence Specific Configurations
+CONFLUENCE_BASE_URL = get_env_variable("CONFLUENCE_BASE_URL")
+CONFLUENCE_TOKEN = get_env_variable("CONFLUENCE_TOKEN")
+CONFLUENCE_PAGES_TO_INGEST = get_env_variable("CONFLUENCE_PAGES_TO_INGEST")
+
+# Enable Flags 
+ENABLE_SERVICENOW_INGESTION = get_env_variable("ENABLE_SERVICENOW_INGESTION")
+ENABLE_CONFLUENCE_INGESTION = get_env_variable("ENABLE_CONFLUENCE_INGESTION")
+ENABLE_SHAREPOINT_INGESTION = get_env_variable("ENABLE_SHAREPOINT_INGESTION")

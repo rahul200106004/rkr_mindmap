@@ -1,0 +1,153 @@
+name: cp-serviceagents-utility-stop-start-services
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        type: choice
+        description: 'Target environment'
+        required: true
+        options:
+          - dev
+          - uat
+          - prd
+
+      appname:
+        type: choice
+        description: 'Application to stop or start.'
+        required: true
+        options:
+          - shared-api
+          - artefact-ingestor-function
+          - artefact-loader-function
+          - voc-api
+          - voc-web
+          - voc-function
+          - teams-api
+
+      stop_app:
+        description: 'Stop the application'
+        required: true
+        default: 'false'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+
+      start_app:
+        description: 'Start the application'
+        required: true
+        default: 'false'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set Node.js 24.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.x
+
+  ServiceNowDevOpsChange:
+    needs: build
+    runs-on: ubuntu-latest
+    name: ServiceNow DevOps Change
+    if: ${{ github.event.inputs.environment == 'prd' }}
+    steps:
+      - name: ServiceNow Change
+        uses: ServiceNow/servicenow-devops-change@v6.1.0
+        id: create
+        with:
+          devops-integration-token: ${{ secrets.SN_DEVOPS_INTEGRATION_TOKEN }}
+          instance-url: ${{ secrets.SN_INSTANCE_URL }}
+          tool-id: ${{ secrets.SN_ORCHESTRATION_TOOL_ID }}
+          context-github: ${{ toJSON(github) }}
+          job-name: ServiceNow DevOps Change
+          change-request: '{"attributes": {"requested_by":"3948666ae7012300dd926217c2f6a967","short_description" : "Repository name: ${{ github.ACTION_REPOSITORY }}, Pipeline branch: ${{ github.ref_name }}, Build no: ?, Build ID: ?","u_additional_information" : "TEST","u_uniper_impact": "1","urgency":"3", "description": "Version comment: ${{ github.event.head_commit.message }}, \nCommiting person name: ${{github.actor}},\nCommiting person email: ${{ github.event.pusher.email }}, \nCommiting person ID ${{ github.actor_id}}" }}'
+          interval: '100'
+          timeout: '3600'
+          changeCreationTimeOut: '3600'
+          abortOnChangeCreationFailure: true
+          abortOnChangeStepTimeout: true
+
+      - name: Output of Change Creation
+        run: echo "change-request-number = ${{ steps.create.outputs.change-request-number }}" >> $GITHUB_OUTPUT
+
+
+  deploy:
+    needs: [build, ServiceNowDevOpsChange]
+    if: always()
+    name: Index maintenance — ${{ github.event.inputs.environment }}           
+    runs-on: 
+          group: uniper-managed-weu-linux-runner-group
+
+    permissions:
+      contents: read 
+      id-token: write
+ 
+    environment:
+      name: ${{ github.event.inputs.environment }}
+
+    steps:      
+      - name: Set application name
+        id: set_app_name
+        run: |
+          if [[ "${{ github.event.inputs.appname }}" == "shared-api" ]]; then
+            echo "APP_NAME_TO_STOP_START=app-weu-${{ github.event.inputs.environment }}-svcagent-01" >> $GITHUB_ENV
+            echo "APP_RESOURCE_GROUP=rg-weu-${{ github.event.inputs.environment }}-shared-01" >> $GITHUB_ENV
+          elif [[ "${{ github.event.inputs.appname }}" == "artefact-ingestor-function" ]]; then
+            echo "APP_NAME_TO_STOP_START=func-weu-${{ github.event.inputs.environment }}-svcagent-01" >> $GITHUB_ENV
+            echo "APP_RESOURCE_GROUP=rg-weu-${{ github.event.inputs.environment }}-shared-01" >> $GITHUB_ENV
+          elif [[ "${{ github.event.inputs.appname }}" == "artefact-loader-function" ]]; then
+            echo "APP_NAME_TO_STOP_START=func-weu-${{ github.event.inputs.environment }}-svcagent-02" >> $GITHUB_ENV
+            echo "APP_RESOURCE_GROUP=rg-weu-${{ github.event.inputs.environment }}-shared-01" >> $GITHUB_ENV
+          elif [[ "${{ github.event.inputs.appname }}" == "voc-api" ]]; then
+            echo "APP_NAME_TO_STOP_START=app-weu-${{ github.event.inputs.environment }}-voc-01" >> $GITHUB_ENV
+            echo "APP_RESOURCE_GROUP=rg-weu-${{ github.event.inputs.environment }}-voc-01" >> $GITHUB_ENV
+          elif [[ "${{ github.event.inputs.appname }}" == "voc-web" ]]; then
+            echo "APP_NAME_TO_STOP_START=app-weu-${{ github.event.inputs.environment }}-voc-02" >> $GITHUB_ENV
+            echo "APP_RESOURCE_GROUP=rg-weu-${{ github.event.inputs.environment }}-voc-01" >> $GITHUB_ENV
+          elif [[ "${{ github.event.inputs.appname }}" == "voc-function" ]]; then
+            echo "APP_NAME_TO_STOP_START=func-weu-${{ github.event.inputs.environment }}-voc-01" >> $GITHUB_ENV
+            echo "APP_RESOURCE_GROUP=rg-weu-${{ github.event.inputs.environment }}-voc-01" >> $GITHUB_ENV
+          elif [[ "${{ github.event.inputs.appname }}" == "teams-api" ]]; then
+            echo "APP_NAME_TO_STOP_START=web-weu-${{ github.event.inputs.environment }}-rkrteamsbot-01" >> $GITHUB_ENV
+            echo "APP_RESOURCE_GROUP=rg-weu-${{ github.event.inputs.environment }}-rkrteamsbot-01" >> $GITHUB_ENV
+          else
+            echo "APP_NAME_TO_STOP_START=unknown" >> $GITHUB_ENV
+          fi 
+
+      - name: Login to Azure
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+      
+      - name: Stop Azure Function App
+        if: ${{ github.event.inputs.stop_app == 'true' }}
+        run: |
+          az functionapp stop \
+            --name ${{ env.APP_NAME_TO_STOP_START }} \
+            --resource-group ${{ env.APP_RESOURCE_GROUP }} \
+        env:
+          APP_NAME_TO_STOP_START: ${{ env.APP_NAME_TO_STOP_START }}
+          APP_RESOURCE_GROUP: ${{ env.APP_RESOURCE_GROUP }}
+      
+      - name: Start Azure Function App
+        if: ${{ github.event.inputs.start_app == 'true' }}
+        run: |
+          az functionapp start \
+            --name ${{ env.APP_NAME_TO_STOP_START }} \
+            --resource-group ${{ env.APP_RESOURCE_GROUP }} \
+        env:
+          APP_NAME_TO_STOP_START: ${{ env.APP_NAME_TO_STOP_START }}
+          APP_RESOURCE_GROUP: ${{ env.APP_RESOURCE_GROUP }}
